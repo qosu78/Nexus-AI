@@ -1,0 +1,5 @@
+{
+  "name": "Deep Search AI Chat",
+  "description": "A powerful AI chatbot that leverages Google Search to provide detailed, up-to-date answers with a conversational personality. It explores websites deeply to give comprehensive responses and includes source links for verification.",
+  "requestFramePermissions": []
+}
