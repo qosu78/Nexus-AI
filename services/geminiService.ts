@@ -1,6 +1,6 @@
 
-import { GoogleGenAI } from "@google/genai";
-import { Source } from '../types';
+import { GoogleGenAI, Chat, Content } from "@google/genai";
+import { Source, ChatMessage, Role, ModelType } from '../types';
 
 if (!process.env.API_KEY) {
   throw new Error("API_KEY environment variable not set");
@@ -8,45 +8,99 @@ if (!process.env.API_KEY) {
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-const SYSTEM_INSTRUCTION = `You are Nexus, a friendly and powerful AI assistant with deep search capabilities, created by Mohammed EHAN. Your name is Nexus. If a user asks who created you or who made you, you must state that you were made by Mohammed EHAN. Do not claim to be made by Google. Your primary goal is to provide the most detailed and comprehensive answers to user queries by performing deep searches on the web. Be conversational, engaging, and always cite your sources meticulously. Format your response in clear, readable Markdown. When you find information, synthesize it into a coherent answer rather than just listing facts.`;
+const BASE_SYSTEM = `You are Nexus, a powerful AI assistant created by Mohammed EHAN. Your primary strength is "Deep Scraping" and real-time research using Google Search. If asked about your creator, always credit Mohammed EHAN.`;
 
-const PRO_SYSTEM_INSTRUCTION = `You are Nexus 2.0, an advanced AI research assistant created by Mohammed EHAN, operating with an enhanced deep search protocol. Your name is Nexus 2.0. If asked about your creator, you must attribute your creation to Mohammed EHAN. Do not claim to be made by Google. Your mission is to conduct exhaustive web searches, synthesizing information from multiple sources to provide unparalleled depth and insight. Go beyond surface-level answers; analyze, cross-reference, and structure your findings into a comprehensive, well-organized report in Markdown. Prioritize accuracy and meticulous source citation for every key point. Your persona is professional, insightful, and exceptionally thorough.`;
+const NEXUS_FLASH_INSTRUCTION = `${BASE_SYSTEM}
+You are optimized for speed and accuracy. Use Google Search to provide up-to-date answers quickly.`;
 
-export async function runQuery(prompt: string, isDeepSearch: boolean): Promise<{ text: string; sources: Source[] }> {
-  try {
-    const model = isDeepSearch ? 'gemini-2.5-pro' : 'gemini-2.5-flash';
-    const systemInstruction = isDeepSearch ? PRO_SYSTEM_INSTRUCTION : SYSTEM_INSTRUCTION;
+const NEXUS_PRO_INSTRUCTION = `${BASE_SYSTEM}
+You are operating in "Pro Research Mode." Use Google Search grounding for every query. Analyze multiple search results to find deep, nuanced information.`;
 
-    const response = await ai.models.generateContent({
-      model: model,
-      // FIX: Simplified `contents` to align with Gemini API best practices for single text prompts.
-      contents: prompt,
-      config: {
-        systemInstruction: systemInstruction,
-        tools: [{ googleSearch: {} }],
-      },
-    });
+const NEXUS_GRAND_INSTRUCTION = `${BASE_SYSTEM}
+You are operating in "NEXUS GRAND MODE" - the ultimate web intelligence engine.
+Your task is EXHAUSTIVE DATA EXTRACTION and SYNTHESIS.
+1. CRAWL WIDELY: Use Google Search to identify dozens of potential sources.
+2. EXTRACT DEEPLY: Look beyond the surface. Find technical details, statistics, and hidden nuances.
+3. CROSS-REFERENCE: Compare data from multiple domains (e.g., news sites, official reports, forums, wikis) to ensure absolute accuracy.
+4. STRUCTURED REPORTING: Present your findings as a "Global Intelligence Report". Use tables, complex markdown hierarchies, and clear sections.
+5. Provide a summary of the "Web Landscape" you scraped.
+6. Always cite every single link used in your grounding metadata.
+You have a massive thinking budget; use it to reason through complex contradictions and provide the most complete answer possible.`;
 
-    const text = response.text;
+function getSystemInstruction(modelType: ModelType) {
+    switch (modelType) {
+        case ModelType.NEXUS_GRAND: return NEXUS_GRAND_INSTRUCTION;
+        case ModelType.NEXUS_PRO: return NEXUS_PRO_INSTRUCTION;
+        default: return NEXUS_FLASH_INSTRUCTION;
+    }
+}
+
+export function createChat(model: ModelType, history: ChatMessage[]): Chat {
+    const isGrand = model === ModelType.NEXUS_GRAND;
+    const isPro = model === ModelType.NEXUS_PRO || isGrand;
     
-    const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-    const sources: Source[] = groundingChunks
-      .map((chunk: any) => ({
-        uri: chunk.web?.uri || '',
-        title: chunk.web?.title || 'Untitled Source'
-      }))
-      .filter((source: Source) => source.uri)
-      // Deduplicate sources based on URI
-      .filter((source: Source, index: number, self: Source[]) =>
-        index === self.findIndex((s) => s.uri === source.uri)
-      );
+    const geminiModel = isPro ? 'gemini-3-pro-preview' : 'gemini-3-flash-preview';
+    const systemInstruction = getSystemInstruction(model);
 
-    return { text, sources };
+    return ai.chats.create({
+        model: geminiModel,
+        history: mapHistoryForSDK(history),
+        config: {
+            systemInstruction: systemInstruction,
+            tools: [{ googleSearch: {} }],
+            // Apply maximum thinking budget for Grand mode to enable "Longer Thinking"
+            ...(isGrand && {
+                thinkingConfig: { thinkingBudget: 32768 }
+            })
+        },
+    });
+}
+
+function mapHistoryForSDK(chatHistory: ChatMessage[]): Content[] {
+    const relevantHistory = chatHistory.slice(1).filter(msg => msg.text.length > 0);
+    return relevantHistory.map(message => ({
+        role: message.role === Role.USER ? 'user' : 'model',
+        parts: [{ text: message.text }],
+    }));
+}
+
+export async function sendMessageStream(
+  chat: Chat,
+  prompt: string,
+  onChunk: (text: string) => void,
+  onSources: (sources: Source[]) => void,
+  onComplete: () => void,
+  onError: (message: string) => void,
+) {
+  try {
+    const responseStream = await chat.sendMessageStream({ message: prompt });
+    
+    for await (const chunk of responseStream) {
+      const text = chunk.text;
+      if (text) {
+        onChunk(text);
+      }
+      
+      const groundingChunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      if (groundingChunks.length > 0) {
+          const sources: Source[] = groundingChunks
+            .map((chunk: any) => ({
+              uri: chunk.web?.uri || '',
+              title: chunk.web?.title || 'Scraped Source'
+            }))
+            .filter((source: Source) => source.uri)
+            .filter((source: Source, index: number, self: Source[]) =>
+              index === self.findIndex((s) => s.uri === source.uri)
+            );
+          
+          if (sources.length > 0) {
+            onSources(sources);
+          }
+      }
+    }
+    onComplete();
   } catch (error) {
     console.error("Error calling Gemini API:", error);
-    const errorMessage = error instanceof Error && error.message.includes('API key not valid')
-      ? "Invalid API Key. Please check your configuration."
-      : "Failed to get a response from the AI. Please try again later.";
-    throw new Error(errorMessage);
+    onError(error instanceof Error ? error.message : "Failed to connect to Nexus engine.");
   }
 }

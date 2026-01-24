@@ -1,10 +1,11 @@
+
 <!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Deep Search AI Chat</title>
+    <title>Nexus Intelligence Scraper</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
       tailwind.config = {
@@ -13,11 +14,16 @@
             animation: {
               'fade-in': 'fadeIn 0.5s ease-in-out',
               'pulse-fast': 'pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+              'pulse-subtle': 'pulseSubtle 3s ease-in-out infinite',
             },
             keyframes: {
               fadeIn: {
                 '0%': { opacity: 0, transform: 'translateY(10px)' },
                 '100%': { opacity: 1, transform: 'translateY(0)' },
+              },
+              pulseSubtle: {
+                '0%, 100%': { opacity: 1, transform: 'scale(1)' },
+                '50%': { opacity: 0.95, transform: 'scale(1.01)' },
               }
             }
           }
@@ -40,7 +46,7 @@
 }
 </script>
 </head>
-  <body class="bg-gray-900">
+  <body class="bg-[#070709] overflow-hidden">
     <div id="root"></div>
   </body>
 </html>
